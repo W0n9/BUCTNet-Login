@@ -62,6 +62,8 @@ $ BUCTNet-Login info
 $ BUCTNet-Login keepalive -i 5
 ```
 
+**注意：** srun 支持单实例运行，同一时间只能运行一个 keepalive 进程。如果尝试启动第二个实例，将收到错误提示。这样可以防止频繁的认证请求导致账户触发速率限制。
+
 ### About
 
 主要功能与原理
