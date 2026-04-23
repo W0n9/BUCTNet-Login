@@ -15,6 +15,7 @@ import (
 	"github.com/W0n9/BUCTNet-Login/core"
 	"github.com/W0n9/BUCTNet-Login/model"
 	"github.com/W0n9/BUCTNet-Login/store"
+	"github.com/W0n9/BUCTNet-Login/utils"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -139,6 +140,17 @@ func KeepaliveE(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	// 尝试获取单实例锁
+	lockMgr, err := utils.NewLockManager()
+	if err != nil {
+		return err
+	}
+	if err := lockMgr.TryLock(os.Getpid()); err != nil {
+		return err
+	}
+	// 确保退出时释放锁
+	defer lockMgr.Unlock()
+
 	log.Info("启动保持在线功能...")
 	log.Info(fmt.Sprintf("检查间隔: %d秒", interval))
 	log.Info(fmt.Sprintf("账号: %s", account.Username))
@@ -161,6 +173,10 @@ func KeepaliveE(cmd *cobra.Command, args []string) error {
 	for {
 		select {
 		case <-ticker.C:
+			// 更新锁时间戳，表示进程仍在运行
+			if err := lockMgr.UpdateLockTimestamp(); err != nil {
+				log.Debug(fmt.Sprintf("更新锁时间戳失败: %s", err.Error()))
+			}
 			// 检查网络状态并确保在线
 			if err := ensureOnline(account); err != nil {
 				log.Debug(fmt.Sprintf("保持在线出错: %s", err.Error()))
