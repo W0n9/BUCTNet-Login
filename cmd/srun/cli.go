@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -140,6 +141,12 @@ func KeepaliveE(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	// 检查间隔（正常状态）；连续失败时按 retryDelay 退避
+	baseInterval := time.Duration(interval) * time.Second
+	if baseInterval <= 0 {
+		baseInterval = 30 * time.Second
+	}
+
 	// 尝试获取单实例锁
 	lockMgr, err := utils.NewLockManager()
 	if err != nil {
@@ -152,7 +159,7 @@ func KeepaliveE(cmd *cobra.Command, args []string) error {
 	defer lockMgr.Unlock()
 
 	log.Info("启动保持在线功能...")
-	log.Info(fmt.Sprintf("检查间隔: %d秒", interval))
+	log.Info(fmt.Sprintf("检查间隔: %s（离线时最长退避 %s）", baseInterval, maxRetryInterval))
 	log.Info(fmt.Sprintf("账号: %s", account.Username))
 	log.Info("按 Ctrl+C 退出")
 
@@ -160,26 +167,39 @@ func KeepaliveE(cmd *cobra.Command, args []string) error {
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 
-	// 定时器，定期检查网络状态
-	ticker := time.NewTicker(time.Duration(interval) * time.Second)
-	defer ticker.Stop()
-
 	// 启动时先尝试登录一次
+	failures := 0
+	delay := baseInterval
 	if err := ensureOnline(account); err != nil {
-		log.Info(fmt.Sprintf("初始登录尝试: %s", err.Error()))
+		failures = 1
+		delay = retryDelay(baseInterval, failures)
+		log.Infof("初始登录尝试失败: %s（%s 后重试）", err, delay)
 	}
+
+	// 锁心跳独立于检查间隔，避免退避期间锁时间戳过期被其他实例抢占
+	lockTicker := time.NewTicker(10 * time.Second)
+	defer lockTicker.Stop()
+
+	checkTimer := time.NewTimer(delay)
+	defer checkTimer.Stop()
 
 	// 主循环
 	for {
 		select {
-		case <-ticker.C:
+		case <-checkTimer.C:
+			if err := ensureOnline(account); err != nil {
+				failures++
+				delay = retryDelay(baseInterval, failures)
+				log.Debugf("保持在线出错: %s（第 %d 次失败，%s 后重试）", err, failures, delay)
+			} else {
+				failures = 0
+				delay = baseInterval
+			}
+			checkTimer.Reset(delay)
+		case <-lockTicker.C:
 			// 更新锁时间戳，表示进程仍在运行
 			if err := lockMgr.UpdateLockTimestamp(); err != nil {
 				log.Debug(fmt.Sprintf("更新锁时间戳失败: %s", err.Error()))
-			}
-			// 检查网络状态并确保在线
-			if err := ensureOnline(account); err != nil {
-				log.Debug(fmt.Sprintf("保持在线出错: %s", err.Error()))
 			}
 		case <-sigChan:
 			// 收到退出信号
@@ -189,15 +209,48 @@ func KeepaliveE(cmd *cobra.Command, args []string) error {
 	}
 }
 
+// 保活重试的退避边界：失败时逐次加倍，上限低于锁的 30 秒存活判定
+const (
+	minRetryInterval = 5 * time.Second
+	maxRetryInterval = 30 * time.Second
+)
+
+// retryDelay 返回连续失败 failures 次后的下一次检查间隔。
+func retryDelay(base time.Duration, failures int) time.Duration {
+	if base < minRetryInterval {
+		base = minRetryInterval
+	}
+	if failures < 1 {
+		failures = 1
+	}
+	d := base
+	for i := 1; i < failures; i++ {
+		d *= 2
+		if d >= maxRetryInterval {
+			return maxRetryInterval
+		}
+	}
+	if d > maxRetryInterval {
+		d = maxRetryInterval
+	}
+	return d
+}
+
 // ensureOnline 通过 Info 接口判断是否仍在线；解析失败或 user_name 为空时视为离线并尝试 Login。
 func ensureOnline(account *model.Account) error {
 	info, err := core.Info()
-	if err != nil {
-		log.Error(fmt.Sprintf("获取信息失败: %s", err.Error()))
+	if err != nil && !errors.Is(err, utils.ErrNotOnline) {
+		// 非 JSONP 响应是掉线的正常表现，响应体已在 GetJson 里记录，这里不重复打印
+		log.Warnf("获取信息失败: %s", err)
 	}
 	if info == nil || info.UserName == "" {
 		log.Info("检测到网络离线，尝试重新登录...")
-		return core.Login(account)
+		if err := core.Login(account); err != nil {
+			log.Warnf("重新登录失败: %s", err)
+			return err
+		}
+		log.Info("重新登录成功")
+		return nil
 	}
 
 	log.Debug("网络在线，无需重连")

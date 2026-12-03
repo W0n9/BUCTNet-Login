@@ -78,7 +78,8 @@ func Login(account *model.Account) (err error) {
 	}
 
 	if ra.Res != "ok" {
-		log.Debugw("login failed", "response", ra)
+		// 记录网关返回的原始原因，避免 keepalive 只能看到翻译后的错误
+		log.Warnw("login rejected", "res", ra.Res, "error", ra.Error, "error_msg", ra.ErrorMsg)
 		// 检查已知错误类型
 		switch {
 		case strings.Contains(ra.ErrorMsg, "Arrearage users"):
