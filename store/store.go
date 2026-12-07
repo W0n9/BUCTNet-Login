@@ -13,10 +13,7 @@ import (
 
 const accountFileName = "account.json"
 
-var (
-	RootPath string
-	log      = logger.GetLogger()
-)
+var RootPath string
 
 // SetAccount 设置账号信息
 func SetAccount(username, password string) (err error) {
@@ -30,7 +27,7 @@ func SetAccount(username, password string) (err error) {
 func ReadAccount() (account *model.Account, err error) {
 	file, err := OpenAccountFile(os.O_RDONLY)
 	if err != nil {
-		log.Debugf("打开账号文件错误, %s,", err)
+		logger.Debugf("打开账号文件错误, %s,", err)
 		return
 	}
 	defer file.Close()
@@ -52,7 +49,7 @@ func OpenAccountFile(flag int) (file *os.File, err error) {
 func WriteAccount(account *model.Account) (err error) {
 	file, err := OpenAccountFile(os.O_CREATE | os.O_TRUNC | os.O_WRONLY)
 	if err != nil {
-		log.Debugf("打开账号文件错误, %s", err)
+		logger.Debugf("打开账号文件错误, %s", err)
 		return
 	}
 
@@ -71,7 +68,7 @@ func getAccountFilename() (fileSrc string, err error) {
 	storageDir := filepath.Join(RootPath, ".srun")
 	if _, sErr := os.Stat(storageDir); sErr != nil {
 		if mErr := os.MkdirAll(storageDir, 0755); mErr != nil {
-			log.Debugf("mkdir `%s` error, %s", storageDir, mErr)
+			logger.Debugf("mkdir `%s` error, %s", storageDir, mErr)
 			return
 		}
 	}
@@ -82,7 +79,7 @@ func getAccountFilename() (fileSrc string, err error) {
 func init() {
 	curUser, gErr := user.Current()
 	if gErr != nil {
-		log.Fatal("无法读取账户信息, 请重新设置账户信息")
+		logger.Fatal("无法读取账户信息, 请重新设置账户信息")
 	} else {
 		RootPath = curUser.HomeDir
 	}

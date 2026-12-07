@@ -5,7 +5,6 @@ import (
 
 	"github.com/W0n9/BUCTNet-Login/logger"
 	"github.com/spf13/cobra"
-	"go.uber.org/zap"
 )
 
 const Version = "v1.1.8"
@@ -55,24 +54,18 @@ var rootCmd = &cobra.Command{
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		// 按全局 --debug 初始化 zap 日志
 		logger.InitLogger(debugMode)
-		log = logger.GetLogger()
 		if debugMode {
-			log.Debug("Debug mode enabled")
+			logger.Debug("Debug mode enabled")
 		}
 	},
 }
 
 var debugMode bool
-var log *zap.SugaredLogger
 
 // main 解析命令行并分发子命令
 func main() {
 
-	defer func() {
-		if log != nil {
-			log.Sync()
-		}
-	}()
+	defer logger.Sync()
 	rootCmd.PersistentFlags().BoolVarP(&debugMode, "debug", "d", false, "debug mode")
 
 	rootCmd.Version = Version

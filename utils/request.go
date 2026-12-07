@@ -34,8 +34,6 @@ func (e *GatewayResponseError) Error() string {
 // Unwrap 让 errors.Is(err, ErrNotOnline) 对非 JSONP 响应仍然成立。
 func (e *GatewayResponseError) Unwrap() error { return ErrNotOnline }
 
-var log = logger.GetLogger()
-
 // maxLogBody 失败日志中单次打印响应体的最大长度，防止撑满磁盘
 const maxLogBody = 2048
 
@@ -99,7 +97,7 @@ func DoRequest(url string, params url.Values) (*http.Response, error) {
 func GetJson(url string, data url.Values, res interface{}) (err error) {
 	resp, err := DoRequest(url, data)
 	if err != nil {
-		log.Warnw("getjson request failed", "url", url, "err", err)
+		logger.Warnw("getjson request failed", "url", url, "err", err)
 		return err
 	}
 	defer resp.Body.Close()
@@ -107,7 +105,7 @@ func GetJson(url string, data url.Values, res interface{}) (err error) {
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		log.Errorw("getjson read body failed", "url", reqURL, "status", resp.StatusCode, "err", err)
+		logger.Errorw("getjson read body failed", "url", reqURL, "status", resp.StatusCode, "err", err)
 		return err
 	}
 	rawStr := string(raw)
@@ -116,14 +114,14 @@ func GetJson(url string, data url.Values, res interface{}) (err error) {
 	start := strings.Index(rawStr, "(")
 	end := strings.LastIndex(rawStr, ")")
 	if start == -1 || end == -1 || end <= start {
-		log.Infow("gateway response is not JSONP, treating as offline",
+		logger.Infow("gateway response is not JSONP, treating as offline",
 			"url", reqURL, "status", resp.StatusCode, "body", truncateForLog(sanitizeForLog(rawStr)))
 		return &GatewayResponseError{StatusCode: resp.StatusCode}
 	}
 	dt := rawStr[start+1 : end]
 
 	if err := json.Unmarshal([]byte(dt), res); err != nil {
-		log.Warnw("getjson unmarshal failed",
+		logger.Warnw("getjson unmarshal failed",
 			"url", reqURL, "status", resp.StatusCode, "body", truncateForLog(sanitizeForLog(rawStr)), "err", err)
 		return err
 	}

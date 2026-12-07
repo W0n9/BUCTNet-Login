@@ -14,8 +14,6 @@ import (
 	"github.com/W0n9/BUCTNet-Login/logger"
 )
 
-var log = logger.GetLogger()
-
 // charCodeAt 获取字符串指定位置的字符编码
 func charCodeAt(str string, index int) int {
 	if index >= len(str) {
@@ -140,7 +138,7 @@ func GenInfo(data url.Values, token string) string {
 
 	xEncodeRaw, err := json.Marshal(xEncodeJson)
 	if err != nil {
-		log.Debugw("json marshal error", "err", err)
+		logger.Debugw("json marshal error", "err", err)
 		return ""
 	}
 	xen := string(xEncodeRaw)

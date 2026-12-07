@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/W0n9/BUCTNet-Login/core"
+	"github.com/W0n9/BUCTNet-Login/logger"
 	"github.com/W0n9/BUCTNet-Login/model"
 	"github.com/W0n9/BUCTNet-Login/store"
 	"github.com/W0n9/BUCTNet-Login/utils"
@@ -25,7 +26,7 @@ import (
 func Login(cmd *cobra.Command, args []string) {
 	err := LoginE(cmd, args)
 	if err != nil {
-		log.Error(err)
+		logger.Error(err)
 	}
 }
 
@@ -35,12 +36,12 @@ func LoginE(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	log.Info("尝试登录...")
+	logger.Info("尝试登录...")
 
 	if err = core.Login(account); err != nil {
 		return err
 	}
-	log.Info("登录成功!")
+	logger.Info("登录成功!")
 
 	return store.WriteAccount(account)
 }
@@ -49,7 +50,7 @@ func LoginE(cmd *cobra.Command, args []string) error {
 func Logout(cmd *cobra.Command, args []string) {
 	err := LogoutE(cmd, args)
 	if err != nil {
-		log.Error(err)
+		logger.Error(err)
 	}
 }
 
@@ -63,7 +64,7 @@ func LogoutE(cmd *cobra.Command, args []string) error {
 
 	_ = core.Logout(account)
 
-	log.Info("注销成功!")
+	logger.Info("注销成功!")
 
 	return store.WriteAccount(account)
 }
@@ -72,7 +73,7 @@ func LogoutE(cmd *cobra.Command, args []string) error {
 func Info(cmd *cobra.Command, args []string) {
 	err := InfoE(cmd, args)
 	if err != nil {
-		log.Error(err)
+		logger.Error(err)
 	}
 }
 
@@ -90,7 +91,7 @@ func InfoE(cmd *cobra.Command, args []string) error {
 func Config(cmd *cobra.Command, args []string) {
 	err := ConfigE(cmd, args)
 	if err != nil {
-		log.Error(err)
+		logger.Error(err)
 	}
 }
 
@@ -117,7 +118,7 @@ func ConfigE(cmd *cobra.Command, args []string) error {
 	if err := store.SetAccount(username, pwd); err != nil {
 		return err
 	}
-	log.Info("账号密码已被保存")
+	logger.Info("账号密码已被保存")
 	return nil
 }
 
@@ -125,7 +126,7 @@ func ConfigE(cmd *cobra.Command, args []string) error {
 func Keepalive(cmd *cobra.Command, args []string) {
 	err := KeepaliveE(cmd, args)
 	if err != nil {
-		log.Error(err)
+		logger.Error(err)
 	}
 }
 
@@ -158,10 +159,10 @@ func KeepaliveE(cmd *cobra.Command, args []string) error {
 	// 确保退出时释放锁
 	defer lockMgr.Unlock()
 
-	log.Info("启动保持在线功能...")
-	log.Info(fmt.Sprintf("检查间隔: %s（连续失败时最长 %s）", baseInterval, retryLimit(baseInterval)))
-	log.Info(fmt.Sprintf("账号: %s", account.Username))
-	log.Info("按 Ctrl+C 退出")
+	logger.Info("启动保持在线功能...")
+	logger.Info(fmt.Sprintf("检查间隔: %s（连续失败时最长 %s）", baseInterval, retryLimit(baseInterval)))
+	logger.Info(fmt.Sprintf("账号: %s", account.Username))
+	logger.Info("按 Ctrl+C 退出")
 
 	// 设置信号处理
 	sigChan := make(chan os.Signal, 1)
@@ -173,7 +174,7 @@ func KeepaliveE(cmd *cobra.Command, args []string) error {
 	if err := ensureOnline(account); err != nil {
 		failures = 1
 		delay = retryDelay(baseInterval, failures)
-		log.Infof("初始登录尝试失败: %s（%s 后重试）", err, delay)
+		logger.Infof("初始登录尝试失败: %s（%s 后重试）", err, delay)
 	}
 
 	// 锁心跳独立于检查间隔，避免退避期间锁时间戳过期被其他实例抢占
@@ -190,7 +191,7 @@ func KeepaliveE(cmd *cobra.Command, args []string) error {
 			if err := ensureOnline(account); err != nil {
 				failures++
 				delay = retryDelay(baseInterval, failures)
-				log.Debugf("保持在线出错: %s（第 %d 次失败，%s 后重试）", err, failures, delay)
+				logger.Debugf("保持在线出错: %s（第 %d 次失败，%s 后重试）", err, failures, delay)
 			} else {
 				failures = 0
 				delay = baseInterval
@@ -199,11 +200,11 @@ func KeepaliveE(cmd *cobra.Command, args []string) error {
 		case <-lockTicker.C:
 			// 更新锁时间戳，表示进程仍在运行
 			if err := lockMgr.UpdateLockTimestamp(); err != nil {
-				log.Debug(fmt.Sprintf("更新锁时间戳失败: %s", err.Error()))
+				logger.Debug(fmt.Sprintf("更新锁时间戳失败: %s", err.Error()))
 			}
 		case <-sigChan:
 			// 收到退出信号
-			log.Info("正在退出保持在线功能...")
+			logger.Info("正在退出保持在线功能...")
 			return nil
 		}
 	}
@@ -249,25 +250,25 @@ func ensureOnline(account *model.Account) error {
 		var gwErr *utils.GatewayResponseError
 		if errors.As(err, &gwErr) && gwErr.StatusCode >= 500 {
 			// 网关 5xx 是服务端故障，重新登录同样会失败，直接退避等待恢复
-			log.Warnf("网关暂时不可用（HTTP %d），跳过重登，等待恢复", gwErr.StatusCode)
+			logger.Warnf("网关暂时不可用（HTTP %d），跳过重登，等待恢复", gwErr.StatusCode)
 			return err
 		}
 		if !errors.Is(err, utils.ErrNotOnline) {
 			// 非 JSONP 响应是掉线的正常表现，响应体已在 GetJson 里记录，这里不重复打印
-			log.Warnf("获取信息失败: %s", err)
+			logger.Warnf("获取信息失败: %s", err)
 		}
 	}
 	if info == nil || info.UserName == "" {
-		log.Info("检测到网络离线，尝试重新登录...")
+		logger.Info("检测到网络离线，尝试重新登录...")
 		if err := core.Login(account); err != nil {
-			log.Warnf("重新登录失败: %s", err)
+			logger.Warnf("重新登录失败: %s", err)
 			return err
 		}
-		log.Info("重新登录成功")
+		logger.Info("重新登录成功")
 		return nil
 	}
 
-	log.Debug("网络在线，无需重连")
+	logger.Debug("网络在线，无需重连")
 	return nil
 }
 

@@ -16,10 +16,7 @@ import (
 	"github.com/W0n9/BUCTNet-Login/utils"
 )
 
-var (
-	log = logger.GetLogger()
-	cfg = config.GetConfig()
-)
+var cfg = config.GetConfig()
 
 // Prepare 跟随门户重定向，从最终 URL 解析出 ac_id。
 func Prepare() (int, error) {
@@ -64,12 +61,12 @@ func Prepare() (int, error) {
 
 // Login 门户登录：解析 ac_id → 取 challenge/token → 带加密 info/chksum 提交表单。
 func Login(account *model.Account) (err error) {
-	log.Debugw("Login", "username", account.Username)
+	logger.Debugw("Login", "username", account.Username)
 
 	// 跟随门户跳转，得到当前线路的 ac_id
 	acid, err := Prepare()
 	if err != nil {
-		log.Debugw("prepare error", "err", err)
+		logger.Debugw("prepare error", "err", err)
 		return
 	}
 
@@ -80,7 +77,7 @@ func Login(account *model.Account) (err error) {
 
 	rc, err := getChallenge(username)
 	if err != nil {
-		log.Debugw("get challenge error", "err", err)
+		logger.Debugw("get challenge error", "err", err)
 		return
 	}
 
@@ -99,13 +96,13 @@ func Login(account *model.Account) (err error) {
 	ra := resp.ActionResp{}
 
 	if err = utils.GetJson(cfg.BaseURL+cfg.PortalURL, formLogin, &ra); err != nil {
-		log.Debugw("request error", "err", err)
+		logger.Debugw("request error", "err", err)
 		return
 	}
 
 	if ra.Res != "ok" {
 		// 记录网关返回的原始原因，避免 keepalive 只能看到翻译后的错误
-		log.Warnw("login rejected", "res", ra.Res, "error", ra.Error, "error_msg", ra.ErrorMsg)
+		logger.Warnw("login rejected", "res", ra.Res, "error", ra.Error, "error_msg", ra.ErrorMsg)
 		// 检查已知错误类型
 		switch {
 		case strings.Contains(ra.ErrorMsg, "Arrearage users"):
@@ -144,12 +141,12 @@ func Logout(account *model.Account) (err error) {
 	q := model.Logout(account.Username)
 	ra := resp.ActionResp{}
 	if err = utils.GetJson(cfg.BaseURL+cfg.PortalURL, q, &ra); err != nil {
-		log.Debugw("logout error", "err", err)
+		logger.Debugw("logout error", "err", err)
 		err = ErrRequest
 		return
 	}
 	if ra.Error != "ok" {
-		log.Debugw("logout response", "resp", ra)
+		logger.Debugw("logout response", "resp", ra)
 		err = ErrRequest
 	}
 	return
