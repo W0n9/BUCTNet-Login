@@ -33,8 +33,3 @@ var globalConfig = DefaultConfig()
 func GetConfig() *Config {
 	return globalConfig
 }
-
-// SetConfig 设置全局配置
-func SetConfig(cfg *Config) {
-	globalConfig = cfg
-}

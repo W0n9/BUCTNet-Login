@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/W0n9/BUCTNet-Login/config"
 	"github.com/W0n9/BUCTNet-Login/core"
 	"github.com/W0n9/BUCTNet-Login/gateway"
 	"github.com/W0n9/BUCTNet-Login/keepalive"
@@ -40,7 +41,8 @@ func LoginE(cmd *cobra.Command, args []string) error {
 	}
 	logger.Info("尝试登录...")
 
-	outcome := core.Login(account)
+	portal := core.New(config.GetConfig())
+	outcome := portal.Login(account)
 	if outcome.Kind != gateway.Online {
 		if outcome.Err != nil {
 			return outcome.Err
@@ -68,7 +70,8 @@ func LogoutE(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	_ = core.Logout(account)
+	portal := core.New(config.GetConfig())
+	_ = portal.Logout(account)
 
 	logger.Info("注销成功!")
 
@@ -85,7 +88,8 @@ func Info(cmd *cobra.Command, args []string) {
 
 // InfoE 查询信息函数，返回错误信息
 func InfoE(cmd *cobra.Command, args []string) error {
-	outcome := core.Info()
+	portal := core.New(config.GetConfig())
+	outcome := portal.Info()
 	if outcome.Kind != gateway.Online {
 		if outcome.Err != nil {
 			return outcome.Err
@@ -185,9 +189,10 @@ func KeepaliveE(cmd *cobra.Command, args []string) error {
 		heartbeatLock(ctx, lockMgr)
 	})
 
+	portal := core.New(config.GetConfig())
 	sup := keepalive.New(baseInterval,
-		func() gateway.Outcome { return core.Info() },
-		func() gateway.Outcome { return core.Login(account) },
+		func() gateway.Outcome { return portal.Info() },
+		func() gateway.Outcome { return portal.Login(account) },
 	)
 	sup.Run(ctx)
 	wg.Wait()

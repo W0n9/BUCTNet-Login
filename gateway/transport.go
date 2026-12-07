@@ -11,17 +11,31 @@ import (
 	"github.com/W0n9/BUCTNet-Login/logger"
 )
 
-// requestTimeout 单次请求的最长耗时，避免网关无响应时卡住 keepalive 主循环
-const requestTimeout = 10 * time.Second
-
-// client 复用连接，所有门户请求共用同一套超时策略
-var client = &http.Client{Timeout: requestTimeout}
-
 // Response 是网关的一次原始响应。
 type Response struct {
 	StatusCode int
 	Body       []byte
 	URL        string
+}
+
+// Client 是门户请求的 transport seam：超时与重定向策略在构造时确定。
+type Client struct {
+	httpClient *http.Client
+}
+
+// NewClient 创建会跟随重定向的客户端。
+func NewClient(timeout time.Duration) *Client {
+	return &Client{httpClient: &http.Client{Timeout: timeout}}
+}
+
+// NewNoRedirectClient 创建不跟随重定向的客户端，用于读取门户首页的 Location。
+func NewNoRedirectClient(timeout time.Duration) *Client {
+	return &Client{httpClient: &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}}
 }
 
 // genCallback 生成 JSONP 所需的 callback 参数名
@@ -35,7 +49,7 @@ func logURL(u *url.URL) string {
 }
 
 // Fetch 发送 JSONP GET，返回状态码与原始 body；网络层错误原样返回。
-func Fetch(rawURL string, params url.Values) (Response, error) {
+func (c *Client) Fetch(rawURL string, params url.Values) (Response, error) {
 	if params == nil {
 		params = url.Values{}
 	}
@@ -47,7 +61,7 @@ func Fetch(rawURL string, params url.Values) (Response, error) {
 	}
 	req.URL.RawQuery = params.Encode()
 
-	resp, err := client.Do(req)
+	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		logger.Warnw("gateway request failed", "url", rawURL, "err", err)
 		return Response{}, err
@@ -67,8 +81,8 @@ func Fetch(rawURL string, params url.Values) (Response, error) {
 }
 
 // GetJSON 发送请求并把 JSONP 内部的 JSON 解到 dest；用于 challenge、logout 等需要具体 DTO 的调用。
-func GetJSON(rawURL string, params url.Values, dest interface{}) error {
-	resp, err := Fetch(rawURL, params)
+func (c *Client) GetJSON(rawURL string, params url.Values, dest interface{}) error {
+	resp, err := c.Fetch(rawURL, params)
 	if err != nil {
 		return err
 	}
@@ -88,4 +102,21 @@ func GetJSON(rawURL string, params url.Values, dest interface{}) error {
 		return err
 	}
 	return nil
+}
+
+// Location 发送一次不附加 JSONP 参数的 GET，返回状态码与 Location 头。
+// 配合 NewNoRedirectClient 使用，可以逐跳读取门户重定向而不自动跟随。
+func (c *Client) Location(rawURL string) (int, string, error) {
+	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	if err != nil {
+		return 0, "", err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		logger.Warnw("gateway location request failed", "url", rawURL, "err", err)
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, resp.Header.Get("Location"), nil
 }
