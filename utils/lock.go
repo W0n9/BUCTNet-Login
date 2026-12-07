@@ -48,7 +48,7 @@ func (lm *LockManager) TryLock(currentPID int) error {
 	// 原子性地创建锁文件：先写临时文件，然后原子重命名
 	tmpPath := lm.lockPath + ".tmp"
 	pidStr := fmt.Sprintf("%d:%d", currentPID, time.Now().Unix())
-	
+
 	if err := os.WriteFile(tmpPath, []byte(pidStr), 0600); err != nil {
 		return fmt.Errorf("创建临时锁文件失败: %v", err)
 	}
