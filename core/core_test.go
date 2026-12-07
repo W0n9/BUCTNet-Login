@@ -42,12 +42,13 @@ func newFakePortal(t *testing.T, portalBody string) *httptest.Server {
 	mux.HandleFunc("/info", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`jQuery1({"user_name":"alice"})`))
 	})
-	return httptest.NewServer(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
 }
 
 func TestPrepare(t *testing.T) {
 	srv := newFakePortal(t, `jQuery1({"res":"ok"})`)
-	defer srv.Close()
 
 	acid, err := New(testConfig(srv.URL)).Prepare()
 	if err != nil {
@@ -76,7 +77,7 @@ func TestInfoOutcomes(t *testing.T) {
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			}))
-			defer srv.Close()
+			t.Cleanup(srv.Close)
 
 			got := New(testConfig(srv.URL)).Info()
 			if got.Kind != tc.want {
@@ -91,7 +92,6 @@ func TestInfoOutcomes(t *testing.T) {
 
 func TestLoginSuccess(t *testing.T) {
 	srv := newFakePortal(t, `jQuery1({"res":"ok"})`)
-	defer srv.Close()
 
 	account := &model.Account{Username: "alice", Password: "secret"}
 	outcome := New(testConfig(srv.URL)).Login(account)
@@ -108,7 +108,6 @@ func TestLoginSuccess(t *testing.T) {
 
 func TestLoginRejected(t *testing.T) {
 	srv := newFakePortal(t, `jQuery1({"res":"failed","error_msg":"Password is error"})`)
-	defer srv.Close()
 
 	outcome := New(testConfig(srv.URL)).Login(&model.Account{Username: "alice", Password: "wrong"})
 	if outcome.Kind != gateway.Rejected {
@@ -134,7 +133,7 @@ func TestLogout(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
-			defer srv.Close()
+			t.Cleanup(srv.Close)
 
 			account := &model.Account{Username: "alice", AccessToken: "token", Acid: 7}
 			err := New(testConfig(srv.URL)).Logout(account)

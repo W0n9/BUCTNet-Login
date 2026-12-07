@@ -20,7 +20,7 @@ func TestFetch(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 		_, _ = w.Write([]byte("<html>bad gateway</html>"))
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	resp, err := NewClient(time.Second).Fetch(srv.URL, url.Values{"x": {"1"}})
 	if err != nil {
@@ -50,7 +50,7 @@ func TestGetJSON(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`jQuery1({"challenge":"abc","client_ip":"10.0.0.1"})`))
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	var got struct {
 		Challenge string `json:"challenge"`
@@ -67,7 +67,7 @@ func TestGetJSONNonJSONP(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`<html><script>foo(bar)</script></html>`))
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	var got struct{}
 	if err := NewClient(time.Second).GetJSON(srv.URL, nil, &got); err == nil {
@@ -80,7 +80,7 @@ func TestLocationDoesNotFollowRedirects(t *testing.T) {
 		w.Header().Set("Location", "/next")
 		w.WriteHeader(http.StatusFound)
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	status, location, err := NewNoRedirectClient(time.Second).Location(srv.URL)
 	if err != nil {
@@ -103,7 +103,7 @@ func TestClientFollowsRedirects(t *testing.T) {
 		_, _ = w.Write([]byte("ok"))
 	})
 	srv := httptest.NewServer(mux)
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	resp, err := NewClient(time.Second).Fetch(srv.URL+"/redirect", nil)
 	if err != nil {
