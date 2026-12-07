@@ -3,19 +3,21 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/W0n9/BUCTNet-Login/core"
 	"github.com/W0n9/BUCTNet-Login/gateway"
+	"github.com/W0n9/BUCTNet-Login/keepalive"
 	"github.com/W0n9/BUCTNet-Login/logger"
-	"github.com/W0n9/BUCTNet-Login/model"
 	"github.com/W0n9/BUCTNet-Login/store"
 	"github.com/W0n9/BUCTNet-Login/utils"
 	"github.com/spf13/cobra"
@@ -152,7 +154,7 @@ func KeepaliveE(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// 检查间隔（正常状态）；连续失败时按 retryDelay 退避
+	// 检查间隔（正常状态）；连续失败时由 keepalive supervisor 退避
 	baseInterval := time.Duration(interval) * time.Second
 	if baseInterval <= 0 {
 		baseInterval = 30 * time.Second
@@ -170,124 +172,43 @@ func KeepaliveE(cmd *cobra.Command, args []string) error {
 	defer lockMgr.Unlock()
 
 	logger.Info("启动保持在线功能...")
-	logger.Info(fmt.Sprintf("检查间隔: %s（连续失败时最长 %s）", baseInterval, retryLimit(baseInterval)))
+	logger.Info(fmt.Sprintf("检查间隔: %s（连续失败时最长 %s）", baseInterval, keepalive.RetryLimit(baseInterval)))
 	logger.Info(fmt.Sprintf("账号: %s", account.Username))
 	logger.Info("按 Ctrl+C 退出")
 
-	// 设置信号处理
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
-	// 启动时先尝试登录一次
-	failures := 0
-	delay := baseInterval
-	if err := ensureOnline(account); err != nil {
-		failures = 1
-		delay = retryDelay(baseInterval, failures)
-		logger.Infof("初始登录尝试失败: %s（%s 后重试）", err, delay)
-	}
+	// 锁心跳独立于探测周期，避免退避期间锁时间戳过期被其他实例抢占
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		heartbeatLock(ctx, lockMgr)
+	})
 
-	// 锁心跳独立于检查间隔，避免退避期间锁时间戳过期被其他实例抢占
-	lockTicker := time.NewTicker(10 * time.Second)
-	defer lockTicker.Stop()
+	sup := keepalive.New(baseInterval,
+		func() gateway.Outcome { return core.Info() },
+		func() gateway.Outcome { return core.Login(account) },
+	)
+	sup.Run(ctx)
+	wg.Wait()
 
-	checkTimer := time.NewTimer(delay)
-	defer checkTimer.Stop()
+	logger.Info("正在退出保持在线功能...")
+	return nil
+}
 
-	// 主循环
+// heartbeatLock 定期刷新锁时间戳，直到 ctx 取消。
+func heartbeatLock(ctx context.Context, lockMgr *utils.LockManager) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
 	for {
 		select {
-		case <-checkTimer.C:
-			if err := ensureOnline(account); err != nil {
-				failures++
-				delay = retryDelay(baseInterval, failures)
-				logger.Debugf("保持在线出错: %s（第 %d 次失败，%s 后重试）", err, failures, delay)
-			} else {
-				failures = 0
-				delay = baseInterval
-			}
-			checkTimer.Reset(delay)
-		case <-lockTicker.C:
-			// 更新锁时间戳，表示进程仍在运行
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
 			if err := lockMgr.UpdateLockTimestamp(); err != nil {
-				logger.Debug(fmt.Sprintf("更新锁时间戳失败: %s", err.Error()))
+				logger.Debugf("更新锁时间戳失败: %s", err)
 			}
-		case <-sigChan:
-			// 收到退出信号
-			logger.Info("正在退出保持在线功能...")
-			return nil
 		}
-	}
-}
-
-// 保活重试的退避边界：失败时逐次加倍，且不会把正常检查间隔缩短
-const (
-	minRetryInterval = 5 * time.Second
-	maxRetryInterval = 15 * time.Second
-)
-
-// retryLimit 返回有效退避上限；正常检查间隔本身更长时以正常间隔为准。
-func retryLimit(base time.Duration) time.Duration {
-	if base > maxRetryInterval {
-		return base
-	}
-	return maxRetryInterval
-}
-
-// retryDelay 返回连续失败 failures 次后的下一次检查间隔。
-func retryDelay(base time.Duration, failures int) time.Duration {
-	if base < minRetryInterval {
-		base = minRetryInterval
-	}
-	if failures < 1 {
-		failures = 1
-	}
-	limit := retryLimit(base)
-	d := base
-	for i := 1; i < failures; i++ {
-		d *= 2
-		if d >= limit {
-			return limit
-		}
-	}
-	return d
-}
-
-// ensureOnline 查询在线状态，并且只在「离线需登录」时尝试重新登录。
-func ensureOnline(account *model.Account) error {
-	outcome := core.Info()
-	switch outcome.Kind {
-	case gateway.Online:
-		logger.Debug("网络在线，无需重连")
-		return nil
-	case gateway.GatewayUnavailable:
-		// 网关 5xx 或网络层错误：重新登录同样会失败，直接退避等待恢复
-		if outcome.Err != nil {
-			logger.Warnf("网关暂时不可用，跳过重登，等待恢复: %s", outcome.Err)
-			return outcome.Err
-		}
-		return fmt.Errorf("网关暂时不可用")
-	case gateway.Rejected:
-		// 网关明确拒绝：不自动重登，保留原始原因
-		if outcome.Err != nil {
-			logger.Warnf("网关拒绝查询: %s", outcome.Err)
-			return outcome.Err
-		}
-		return fmt.Errorf("网关拒绝查询: %s", outcome.Reason)
-	case gateway.OfflineNeedsLogin:
-		logger.Info("检测到网络离线，尝试重新登录...")
-		result := core.Login(account)
-		if result.Kind == gateway.Online {
-			logger.Info("重新登录成功")
-			return nil
-		}
-		if result.Err != nil {
-			logger.Warnf("重新登录失败: %s", result.Err)
-			return result.Err
-		}
-		return fmt.Errorf("重新登录失败: %s", result.Kind)
-	default:
-		return fmt.Errorf("未知网关结局: %s", outcome.Kind)
 	}
 }
 
