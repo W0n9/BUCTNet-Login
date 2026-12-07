@@ -159,7 +159,7 @@ func KeepaliveE(cmd *cobra.Command, args []string) error {
 	defer lockMgr.Unlock()
 
 	log.Info("启动保持在线功能...")
-	log.Info(fmt.Sprintf("检查间隔: %s（离线时最长退避 %s）", baseInterval, maxRetryInterval))
+	log.Info(fmt.Sprintf("检查间隔: %s（连续失败时最长 %s）", baseInterval, retryLimit(baseInterval)))
 	log.Info(fmt.Sprintf("账号: %s", account.Username))
 	log.Info("按 Ctrl+C 退出")
 
@@ -209,11 +209,19 @@ func KeepaliveE(cmd *cobra.Command, args []string) error {
 	}
 }
 
-// 保活重试的退避边界：失败时逐次加倍，上限低于锁的 30 秒存活判定
+// 保活重试的退避边界：失败时逐次加倍，且不会把正常检查间隔缩短
 const (
 	minRetryInterval = 5 * time.Second
-	maxRetryInterval = 30 * time.Second
+	maxRetryInterval = 15 * time.Second
 )
+
+// retryLimit 返回有效退避上限；正常检查间隔本身更长时以正常间隔为准。
+func retryLimit(base time.Duration) time.Duration {
+	if base > maxRetryInterval {
+		return base
+	}
+	return maxRetryInterval
+}
 
 // retryDelay 返回连续失败 failures 次后的下一次检查间隔。
 func retryDelay(base time.Duration, failures int) time.Duration {
@@ -223,15 +231,13 @@ func retryDelay(base time.Duration, failures int) time.Duration {
 	if failures < 1 {
 		failures = 1
 	}
+	limit := retryLimit(base)
 	d := base
 	for i := 1; i < failures; i++ {
 		d *= 2
-		if d >= maxRetryInterval {
-			return maxRetryInterval
+		if d >= limit {
+			return limit
 		}
-	}
-	if d > maxRetryInterval {
-		d = maxRetryInterval
 	}
 	return d
 }
@@ -239,9 +245,17 @@ func retryDelay(base time.Duration, failures int) time.Duration {
 // ensureOnline 通过 Info 接口判断是否仍在线；解析失败或 user_name 为空时视为离线并尝试 Login。
 func ensureOnline(account *model.Account) error {
 	info, err := core.Info()
-	if err != nil && !errors.Is(err, utils.ErrNotOnline) {
-		// 非 JSONP 响应是掉线的正常表现，响应体已在 GetJson 里记录，这里不重复打印
-		log.Warnf("获取信息失败: %s", err)
+	if err != nil {
+		var gwErr *utils.GatewayResponseError
+		if errors.As(err, &gwErr) && gwErr.StatusCode >= 500 {
+			// 网关 5xx 是服务端故障，重新登录同样会失败，直接退避等待恢复
+			log.Warnf("网关暂时不可用（HTTP %d），跳过重登，等待恢复", gwErr.StatusCode)
+			return err
+		}
+		if !errors.Is(err, utils.ErrNotOnline) {
+			// 非 JSONP 响应是掉线的正常表现，响应体已在 GetJson 里记录，这里不重复打印
+			log.Warnf("获取信息失败: %s", err)
+		}
 	}
 	if info == nil || info.UserName == "" {
 		log.Info("检测到网络离线，尝试重新登录...")

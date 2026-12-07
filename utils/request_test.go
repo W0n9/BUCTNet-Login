@@ -19,6 +19,7 @@ func TestGetJson(t *testing.T) {
 		status      int
 		body        string
 		wantOffline bool
+		wantStatus  int
 		wantErr     bool
 		wantName    string
 	}{
@@ -33,18 +34,21 @@ func TestGetJson(t *testing.T) {
 			status:      http.StatusOK,
 			body:        "not_online",
 			wantOffline: true,
+			wantStatus:  http.StatusOK,
 		},
 		{
 			name:        "空响应体",
 			status:      http.StatusOK,
 			body:        "",
 			wantOffline: true,
+			wantStatus:  http.StatusOK,
 		},
 		{
 			name:        "502 错误页（无括号）",
 			status:      http.StatusBadGateway,
 			body:        "<html><body>502 Bad Gateway</body></html>",
 			wantOffline: true,
+			wantStatus:  http.StatusBadGateway,
 		},
 		{
 			name:    "含括号的 HTML 不应误判为离线",
@@ -76,6 +80,13 @@ func TestGetJson(t *testing.T) {
 				if !errors.Is(err, ErrNotOnline) {
 					t.Fatalf("want ErrNotOnline, got %v", err)
 				}
+				var gwErr *GatewayResponseError
+				if !errors.As(err, &gwErr) {
+					t.Fatalf("want *GatewayResponseError, got %T", err)
+				}
+				if gwErr.StatusCode != tc.wantStatus {
+					t.Fatalf("status = %d, want %d", gwErr.StatusCode, tc.wantStatus)
+				}
 			case tc.wantErr:
 				if err == nil {
 					t.Fatal("want error, got nil")
@@ -92,5 +103,13 @@ func TestGetJson(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSanitizeForLog(t *testing.T) {
+	in := "Internal Server Error\x00\x00\nsecond\x01line"
+	want := "Internal Server Error\nsecondline"
+	if got := sanitizeForLog(in); got != want {
+		t.Fatalf("sanitizeForLog(%q) = %q, want %q", in, got, want)
 	}
 }

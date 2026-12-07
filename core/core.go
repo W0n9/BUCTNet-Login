@@ -25,15 +25,41 @@ var (
 func Prepare() (int, error) {
 	first, err := get(cfg.BaseURL)
 	if err != nil {
-		return 1, err
+		return 1, fmt.Errorf("请求门户首页失败: %w", err)
 	}
-	second, err := get(first.Header.Get("Location"))
+	if first.StatusCode >= 500 {
+		return 1, fmt.Errorf("门户首页返回 HTTP %d，网关可能不可用", first.StatusCode)
+	}
+	firstLoc := first.Header.Get("Location")
+	if firstLoc == "" {
+		return 1, fmt.Errorf("门户首页未返回重定向地址（HTTP %d）", first.StatusCode)
+	}
+
+	second, err := get(firstLoc)
 	if err != nil {
-		return 1, err
+		return 1, fmt.Errorf("请求门户跳转页失败: %w", err)
+	}
+	if second.StatusCode >= 500 {
+		return 1, fmt.Errorf("门户跳转页返回 HTTP %d，网关可能不可用", second.StatusCode)
 	}
 	target := second.Header.Get("location")
-	query, _ := url.Parse(cfg.BaseURL + target)
-	return strconv.Atoi(query.Query().Get("ac_id"))
+	if target == "" {
+		return 1, fmt.Errorf("门户跳转页未返回重定向地址（HTTP %d）", second.StatusCode)
+	}
+
+	query, err := url.Parse(cfg.BaseURL + target)
+	if err != nil {
+		return 1, fmt.Errorf("解析门户跳转地址失败: %w", err)
+	}
+	acid := query.Query().Get("ac_id")
+	if acid == "" {
+		return 1, fmt.Errorf("门户跳转地址缺少 ac_id: %s", target)
+	}
+	acID, err := strconv.Atoi(acid)
+	if err != nil {
+		return 1, fmt.Errorf("解析 ac_id 失败: %w", err)
+	}
+	return acID, nil
 }
 
 // Login 门户登录：解析 ac_id → 取 challenge/token → 带加密 info/chksum 提交表单。

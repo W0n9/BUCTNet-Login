@@ -18,6 +18,22 @@ import (
 // 调用方应把它当作“离线”处理，而不是当作需要打印调用栈的致命错误。
 var ErrNotOnline = errors.New("gateway response is not JSONP (offline)")
 
+// GatewayResponseError 表示网关返回了非 JSONP 的响应，并携带 HTTP 状态码。
+// 它同时满足 errors.Is(err, ErrNotOnline)，调用方可用 errors.As 区分网关 5xx。
+type GatewayResponseError struct {
+	StatusCode int
+}
+
+func (e *GatewayResponseError) Error() string {
+	if e.StatusCode >= 500 {
+		return fmt.Sprintf("gateway unavailable (HTTP %d)", e.StatusCode)
+	}
+	return fmt.Sprintf("gateway returned non-JSONP response (HTTP %d)", e.StatusCode)
+}
+
+// Unwrap 让 errors.Is(err, ErrNotOnline) 对非 JSONP 响应仍然成立。
+func (e *GatewayResponseError) Unwrap() error { return ErrNotOnline }
+
 var log = logger.GetLogger()
 
 // maxLogBody 失败日志中单次打印响应体的最大长度，防止撑满磁盘
@@ -25,6 +41,20 @@ const maxLogBody = 2048
 
 // requestTimeout 单次请求的最长耗时，避免网关无响应时卡住 keepalive 主循环
 const requestTimeout = 10 * time.Second
+
+// sanitizeForLog 去掉 NUL 等控制字符，避免网关错误页把日志撑大
+func sanitizeForLog(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '\n', '\r', '\t':
+			return r
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
 
 // truncateForLog 裁剪过长文本，便于排错时人工阅读
 func truncateForLog(s string) string {
@@ -64,7 +94,8 @@ func DoRequest(url string, params url.Values) (*http.Response, error) {
 }
 
 // GetJson 请求 JSONP，剥去外层 `callback(...)` 后将内部 JSON 解到 res（res 为指向目标结构体的指针）。
-// 网关没有返回 JSONP 时返回 ErrNotOnline；状态码与截断后的响应体会一并写进日志。
+// 网关没有返回 JSONP 时返回 *GatewayResponseError（可用 errors.Is 匹配 ErrNotOnline），
+// 状态码与截断后的响应体会一并写进日志。
 func GetJson(url string, data url.Values, res interface{}) (err error) {
 	resp, err := DoRequest(url, data)
 	if err != nil {
@@ -86,14 +117,14 @@ func GetJson(url string, data url.Values, res interface{}) (err error) {
 	end := strings.LastIndex(rawStr, ")")
 	if start == -1 || end == -1 || end <= start {
 		log.Infow("gateway response is not JSONP, treating as offline",
-			"url", reqURL, "status", resp.StatusCode, "body", truncateForLog(rawStr))
-		return ErrNotOnline
+			"url", reqURL, "status", resp.StatusCode, "body", truncateForLog(sanitizeForLog(rawStr)))
+		return &GatewayResponseError{StatusCode: resp.StatusCode}
 	}
 	dt := rawStr[start+1 : end]
 
 	if err := json.Unmarshal([]byte(dt), res); err != nil {
 		log.Warnw("getjson unmarshal failed",
-			"url", reqURL, "status", resp.StatusCode, "body", truncateForLog(rawStr), "err", err)
+			"url", reqURL, "status", resp.StatusCode, "body", truncateForLog(sanitizeForLog(rawStr)), "err", err)
 		return err
 	}
 	return nil
