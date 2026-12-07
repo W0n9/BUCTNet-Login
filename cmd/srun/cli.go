@@ -3,7 +3,6 @@ package main
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/W0n9/BUCTNet-Login/core"
+	"github.com/W0n9/BUCTNet-Login/gateway"
 	"github.com/W0n9/BUCTNet-Login/logger"
 	"github.com/W0n9/BUCTNet-Login/model"
 	"github.com/W0n9/BUCTNet-Login/store"
@@ -38,8 +38,12 @@ func LoginE(cmd *cobra.Command, args []string) error {
 	}
 	logger.Info("尝试登录...")
 
-	if err = core.Login(account); err != nil {
-		return err
+	outcome := core.Login(account)
+	if outcome.Kind != gateway.Online {
+		if outcome.Err != nil {
+			return outcome.Err
+		}
+		return fmt.Errorf("登录失败: %s", outcome.Kind)
 	}
 	logger.Info("登录成功!")
 
@@ -79,11 +83,17 @@ func Info(cmd *cobra.Command, args []string) {
 
 // InfoE 查询信息函数，返回错误信息
 func InfoE(cmd *cobra.Command, args []string) error {
-	info, err := core.Info()
-	if err != nil {
-		return err
+	outcome := core.Info()
+	if outcome.Kind != gateway.Online {
+		if outcome.Err != nil {
+			return outcome.Err
+		}
+		return fmt.Errorf("查询失败: %s", outcome.Kind)
 	}
-	fmt.Println(info.String())
+	if outcome.Info == nil {
+		return fmt.Errorf("网关未返回用户信息")
+	}
+	fmt.Println(outcome.Info.String())
 	return nil
 }
 
@@ -243,33 +253,42 @@ func retryDelay(base time.Duration, failures int) time.Duration {
 	return d
 }
 
-// ensureOnline 通过 Info 接口判断是否仍在线；解析失败或 user_name 为空时视为离线并尝试 Login。
+// ensureOnline 查询在线状态，并且只在「离线需登录」时尝试重新登录。
 func ensureOnline(account *model.Account) error {
-	info, err := core.Info()
-	if err != nil {
-		var gwErr *utils.GatewayResponseError
-		if errors.As(err, &gwErr) && gwErr.StatusCode >= 500 {
-			// 网关 5xx 是服务端故障，重新登录同样会失败，直接退避等待恢复
-			logger.Warnf("网关暂时不可用（HTTP %d），跳过重登，等待恢复", gwErr.StatusCode)
-			return err
-		}
-		if !errors.Is(err, utils.ErrNotOnline) {
-			// 非 JSONP 响应是掉线的正常表现，响应体已在 GetJson 里记录，这里不重复打印
-			logger.Warnf("获取信息失败: %s", err)
-		}
-	}
-	if info == nil || info.UserName == "" {
-		logger.Info("检测到网络离线，尝试重新登录...")
-		if err := core.Login(account); err != nil {
-			logger.Warnf("重新登录失败: %s", err)
-			return err
-		}
-		logger.Info("重新登录成功")
+	outcome := core.Info()
+	switch outcome.Kind {
+	case gateway.Online:
+		logger.Debug("网络在线，无需重连")
 		return nil
+	case gateway.GatewayUnavailable:
+		// 网关 5xx 或网络层错误：重新登录同样会失败，直接退避等待恢复
+		if outcome.Err != nil {
+			logger.Warnf("网关暂时不可用，跳过重登，等待恢复: %s", outcome.Err)
+			return outcome.Err
+		}
+		return fmt.Errorf("网关暂时不可用")
+	case gateway.Rejected:
+		// 网关明确拒绝：不自动重登，保留原始原因
+		if outcome.Err != nil {
+			logger.Warnf("网关拒绝查询: %s", outcome.Err)
+			return outcome.Err
+		}
+		return fmt.Errorf("网关拒绝查询: %s", outcome.Reason)
+	case gateway.OfflineNeedsLogin:
+		logger.Info("检测到网络离线，尝试重新登录...")
+		result := core.Login(account)
+		if result.Kind == gateway.Online {
+			logger.Info("重新登录成功")
+			return nil
+		}
+		if result.Err != nil {
+			logger.Warnf("重新登录失败: %s", result.Err)
+			return result.Err
+		}
+		return fmt.Errorf("重新登录失败: %s", result.Kind)
+	default:
+		return fmt.Errorf("未知网关结局: %s", outcome.Kind)
 	}
-
-	logger.Debug("网络在线，无需重连")
-	return nil
 }
 
 // readInput 读取输入内容

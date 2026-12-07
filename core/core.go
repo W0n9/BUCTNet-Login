@@ -9,11 +9,10 @@ import (
 	"strings"
 
 	"github.com/W0n9/BUCTNet-Login/config"
+	"github.com/W0n9/BUCTNet-Login/gateway"
 	"github.com/W0n9/BUCTNet-Login/hash"
 	"github.com/W0n9/BUCTNet-Login/logger"
 	"github.com/W0n9/BUCTNet-Login/model"
-	"github.com/W0n9/BUCTNet-Login/resp"
-	"github.com/W0n9/BUCTNet-Login/utils"
 )
 
 var cfg = config.GetConfig()
@@ -60,14 +59,15 @@ func Prepare() (int, error) {
 }
 
 // Login 门户登录：解析 ac_id → 取 challenge/token → 带加密 info/chksum 提交表单。
-func Login(account *model.Account) (err error) {
+// 成功时返回 Online，并写回 account 的 token/acid；被网关明确拒绝时返回 Rejected。
+func Login(account *model.Account) gateway.Outcome {
 	logger.Debugw("Login", "username", account.Username)
 
 	// 跟随门户跳转，得到当前线路的 ac_id
 	acid, err := Prepare()
 	if err != nil {
 		logger.Debugw("prepare error", "err", err)
-		return
+		return gateway.Outcome{Kind: gateway.GatewayUnavailable, Err: err}
 	}
 
 	username := account.Username
@@ -78,14 +78,14 @@ func Login(account *model.Account) (err error) {
 	rc, err := getChallenge(username)
 	if err != nil {
 		logger.Debugw("get challenge error", "err", err)
-		return
+		return gateway.Outcome{Kind: gateway.GatewayUnavailable, Err: err}
 	}
 
 	// challenge 同时作为后续 HMAC / XEncode 的密钥
 	token := rc.Challenge
 	ip := rc.ClientIp
 	if strings.TrimSpace(token) == "" {
-		return fmt.Errorf("获取 challenge 失败: token 为空")
+		return gateway.Outcome{Kind: gateway.GatewayUnavailable, Err: fmt.Errorf("获取 challenge 失败: token 为空")}
 	}
 
 	formLogin.Set("ip", ip)
@@ -93,42 +93,45 @@ func Login(account *model.Account) (err error) {
 	formLogin.Set("password", hash.PwdHmd5("", token))
 	formLogin.Set("chksum", hash.Checksum(formLogin, token))
 
-	ra := resp.ActionResp{}
-
-	if err = utils.GetJson(cfg.BaseURL+cfg.PortalURL, formLogin, &ra); err != nil {
+	resp, err := gateway.Fetch(cfg.BaseURL+cfg.PortalURL, formLogin)
+	if err != nil {
 		logger.Debugw("request error", "err", err)
-		return
+		return gateway.Outcome{Kind: gateway.GatewayUnavailable, Err: err}
 	}
 
-	if ra.Res != "ok" {
-		// 记录网关返回的原始原因，避免 keepalive 只能看到翻译后的错误
-		logger.Warnw("login rejected", "res", ra.Res, "error", ra.Error, "error_msg", ra.ErrorMsg)
-		// 检查已知错误类型
-		switch {
-		case strings.Contains(ra.ErrorMsg, "Arrearage users"):
-			return errors.New("已欠费")
-		case strings.Contains(ra.ErrorMsg, "Password is error"):
-			return errors.New("密码错误")
-		case strings.Contains(ra.ErrorMsg, "Username is error"):
-			return errors.New("用户名错误")
-		default:
-			// 未知错误返回原始信息
-			return fmt.Errorf("登录失败: %s", ra.ErrorMsg)
-		}
+	outcome := gateway.ClassifyLogin(resp)
+	if outcome.Kind == gateway.Rejected {
+		outcome.Err = loginError(outcome.Reason)
 	}
-
-	account.AccessToken = token
-	account.Acid = acid
-	return
+	if outcome.Kind == gateway.Online {
+		account.AccessToken = token
+		account.Acid = acid
+	}
+	return outcome
 }
 
-// Info 查询在线用户信息（成功页 JSONP），解析为 InfoResp。
-func Info() (*model.InfoResp, error) {
-	var v model.InfoResp
-	if err := utils.GetJson(cfg.BaseURL+cfg.SucceedURL, url.Values{}, &v); err != nil {
-		return nil, err
+// loginError 把网关的拒绝原因翻译成用户可读的错误。
+func loginError(reason string) error {
+	switch {
+	case strings.Contains(reason, "Arrearage users"):
+		return errors.New("已欠费")
+	case strings.Contains(reason, "Password is error"):
+		return errors.New("密码错误")
+	case strings.Contains(reason, "Username is error"):
+		return errors.New("用户名错误")
+	default:
+		return fmt.Errorf("登录失败: %s", reason)
 	}
-	return &v, nil
+}
+
+// Info 查询在线用户信息（成功页 JSONP），返回网关结局；Online 时 Info 非空。
+func Info() gateway.Outcome {
+	resp, err := gateway.Fetch(cfg.BaseURL+cfg.SucceedURL, url.Values{})
+	if err != nil {
+		logger.Debugw("info request error", "err", err)
+		return gateway.Outcome{Kind: gateway.GatewayUnavailable, Err: err}
+	}
+	return gateway.ClassifyInfo(resp)
 }
 
 // Logout 调用注销接口并清空本地 Account 中的 token/acid。
@@ -139,8 +142,8 @@ func Logout(account *model.Account) (err error) {
 	}()
 
 	q := model.Logout(account.Username)
-	ra := resp.ActionResp{}
-	if err = utils.GetJson(cfg.BaseURL+cfg.PortalURL, q, &ra); err != nil {
+	var ra model.ActionResp
+	if err = gateway.GetJSON(cfg.BaseURL+cfg.PortalURL, q, &ra); err != nil {
 		logger.Debugw("logout error", "err", err)
 		err = ErrRequest
 		return
@@ -153,8 +156,8 @@ func Logout(account *model.Account) (err error) {
 }
 
 // getChallenge 请求网关下发 challenge 与客户端 IP。
-func getChallenge(username string) (res resp.ChallengeResp, err error) {
+func getChallenge(username string) (res model.ChallengeResp, err error) {
 	qc := model.Challenge(username)
-	err = utils.GetJson(cfg.BaseURL+cfg.ChallengeURL, qc, &res)
+	err = gateway.GetJSON(cfg.BaseURL+cfg.ChallengeURL, qc, &res)
 	return
 }
