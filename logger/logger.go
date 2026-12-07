@@ -45,27 +45,27 @@ func GetLogger() *zap.SugaredLogger {
 }
 
 // Debug 调试日志
-func Debug(args ...interface{}) {
+func Debug(args ...any) {
 	GetLogger().Debug(args...)
 }
 
 // Info 信息日志
-func Info(args ...interface{}) {
+func Info(args ...any) {
 	GetLogger().Info(args...)
 }
 
 // Warn 警告日志
-func Warn(args ...interface{}) {
+func Warn(args ...any) {
 	GetLogger().Warn(args...)
 }
 
 // Error 错误日志
-func Error(args ...interface{}) {
+func Error(args ...any) {
 	GetLogger().Error(args...)
 }
 
 // Fatal 致命错误日志
-func Fatal(args ...interface{}) {
+func Fatal(args ...any) {
 	GetLogger().Fatal(args...)
 }
 
@@ -75,46 +75,46 @@ func Sync() {
 }
 
 // Debugf 格式化调试日志
-func Debugf(template string, args ...interface{}) {
+func Debugf(template string, args ...any) {
 	GetLogger().Debugf(template, args...)
 }
 
 // Infof 格式化信息日志
-func Infof(template string, args ...interface{}) {
+func Infof(template string, args ...any) {
 	GetLogger().Infof(template, args...)
 }
 
 // Warnf 格式化警告日志
-func Warnf(template string, args ...interface{}) {
+func Warnf(template string, args ...any) {
 	GetLogger().Warnf(template, args...)
 }
 
 // Errorf 格式化错误日志
-func Errorf(template string, args ...interface{}) {
+func Errorf(template string, args ...any) {
 	GetLogger().Errorf(template, args...)
 }
 
 // Fatalf 格式化致命错误日志
-func Fatalf(template string, args ...interface{}) {
+func Fatalf(template string, args ...any) {
 	GetLogger().Fatalf(template, args...)
 }
 
 // Debugw 结构化调试日志
-func Debugw(msg string, keysAndValues ...interface{}) {
+func Debugw(msg string, keysAndValues ...any) {
 	GetLogger().Debugw(msg, keysAndValues...)
 }
 
 // Infow 结构化信息日志
-func Infow(msg string, keysAndValues ...interface{}) {
+func Infow(msg string, keysAndValues ...any) {
 	GetLogger().Infow(msg, keysAndValues...)
 }
 
 // Warnw 结构化警告日志
-func Warnw(msg string, keysAndValues ...interface{}) {
+func Warnw(msg string, keysAndValues ...any) {
 	GetLogger().Warnw(msg, keysAndValues...)
 }
 
 // Errorw 结构化错误日志
-func Errorw(msg string, keysAndValues ...interface{}) {
+func Errorw(msg string, keysAndValues ...any) {
 	GetLogger().Errorw(msg, keysAndValues...)
 }

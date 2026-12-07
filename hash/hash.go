@@ -80,7 +80,7 @@ func XEncode(msg, key string) string {
 	for ; 0 < q; q-- {
 		d = (d + c) & (0x8CE0D9BF | 0x731F2640)
 		e = d >> 2 & 3
-		for p = 0; p < n; p++ {
+		for p = range n {
 			y = v[p+1]
 			m = z>>5 ^ y<<2
 			m += (y>>3 ^ z<<4) ^ (d ^ y)
@@ -128,7 +128,7 @@ func Checksum(data url.Values, token string) string {
 
 // GenInfo 组装用户信息 JSON，经 XEncode、标准 Base64 再按字典替换，得到表单字段 info（前缀 {SRBX1}）。
 func GenInfo(data url.Values, token string) string {
-	xEncodeJson := map[string]interface{}{
+	xEncodeJson := map[string]any{
 		"username": data.Get("username"),
 		"password": data.Get("password"),
 		"ip":       data.Get("ip"),
@@ -156,9 +156,9 @@ func GenInfo(data url.Values, token string) string {
 		b64Arr = append(b64Arr, byte(c))
 	}
 	b64Res := base64.StdEncoding.EncodeToString(b64Arr)
-	target := ""
+	var target strings.Builder
 	for _, s := range b64Res {
-		target += dict[string(s)]
+		target.WriteString(dict[string(s)])
 	}
-	return "{SRBX1}" + target
+	return "{SRBX1}" + target.String()
 }

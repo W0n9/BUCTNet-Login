@@ -16,11 +16,11 @@ type ChallengeResp struct {
 
 // ActionResp 登录、注销等操作接口的通用响应。
 type ActionResp struct {
-	Res      string      `json:"res"`
-	Error    string      `json:"error"`
-	Ecode    interface{} `json:"ecode"`
-	ErrorMsg string      `json:"error_msg"`
-	ClientIp string      `json:"client_ip"`
+	Res      string `json:"res"`
+	Error    string `json:"error"`
+	Ecode    any    `json:"ecode"`
+	ErrorMsg string `json:"error_msg"`
+	ClientIp string `json:"client_ip"`
 }
 
 // InfoResp 用户信息查询结果；字节类字段用 uint64 承接网关可能返回的超大无符号数。

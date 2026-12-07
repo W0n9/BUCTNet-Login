@@ -81,7 +81,7 @@ func (c *Client) Fetch(rawURL string, params url.Values) (Response, error) {
 }
 
 // GetJSON 发送请求并把 JSONP 内部的 JSON 解到 dest；用于 challenge、logout 等需要具体 DTO 的调用。
-func (c *Client) GetJSON(rawURL string, params url.Values, dest interface{}) error {
+func (c *Client) GetJSON(rawURL string, params url.Values, dest any) error {
 	resp, err := c.Fetch(rawURL, params)
 	if err != nil {
 		return err
