@@ -16,7 +16,7 @@
     > 其中MT7621等路由器SOC，选择mipsle架构（于NeWiFi3测试上测试通过）  
     龙芯用户可以尝试选择mips64le架构（因缺少设备，未测试）
 
-2. 自行编译，要求有Golang环境 `go version >= 1.24`   
+2. 自行编译，要求有Golang环境 `go version >= 1.27`   
     1. 先克隆项目
     ```
     $ git clone https://github.com/W0n9/BUCTNet-Login && cd BUCTNet-Login

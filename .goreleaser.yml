@@ -12,3 +12,7 @@ builds:
       - arm64
       - mipsle
       - mips64le
+# tar.gz 供常规用户解压使用；binary 保留原始可执行文件，
+# 方便路由器等环境直接下载。
+archives:
+  - formats: ["tar.gz", "binary"]

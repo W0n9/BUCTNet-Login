@@ -11,7 +11,12 @@ import (
 	"github.com/W0n9/BUCTNet-Login/model"
 )
 
-const accountFileName = "account.json"
+const (
+	accountDirName  = ".BUCTNet-Login"
+	accountFileName = "account.json"
+	// legacyAccountDirName 是 v1.1.x 及更早版本使用的目录，仅用于读取迁移。
+	legacyAccountDirName = ".srun"
+)
 
 var RootPath string
 
@@ -25,7 +30,7 @@ func SetAccount(username, password string) (err error) {
 
 // ReadAccount 读取账号信息
 func ReadAccount() (account *model.Account, err error) {
-	file, err := OpenAccountFile(os.O_RDONLY)
+	file, err := openAccountFileForRead()
 	if err != nil {
 		logger.Debugf("打开账号文件错误, %s,", err)
 		return
@@ -34,6 +39,16 @@ func ReadAccount() (account *model.Account, err error) {
 
 	err = json.NewDecoder(base64.NewDecoder(base64.RawStdEncoding, file)).Decode(&account)
 	return
+}
+
+// openAccountFileForRead 优先读取当前路径；仅当新文件不存在时回退到旧版本路径，
+// 使旧版本用户升级后无需重新配置账号。
+func openAccountFileForRead() (*os.File, error) {
+	file, err := OpenAccountFile(os.O_RDONLY)
+	if err == nil || !os.IsNotExist(err) {
+		return file, err
+	}
+	return os.OpenFile(filepath.Join(RootPath, legacyAccountDirName, accountFileName), os.O_RDONLY, 0600)
 }
 
 // OpenAccountFile 打开账号文件
@@ -65,9 +80,10 @@ func WriteAccount(account *model.Account) (err error) {
 
 // getAccountFilename 获取账号文件路径
 func getAccountFilename() (fileSrc string, err error) {
-	storageDir := filepath.Join(RootPath, ".srun")
+	storageDir := filepath.Join(RootPath, accountDirName)
 	if _, sErr := os.Stat(storageDir); sErr != nil {
-		if mErr := os.MkdirAll(storageDir, 0755); mErr != nil {
+		// 目录内含凭据，权限收紧到 0700。
+		if mErr := os.MkdirAll(storageDir, 0700); mErr != nil {
 			logger.Debugf("mkdir `%s` error, %s", storageDir, mErr)
 			return
 		}

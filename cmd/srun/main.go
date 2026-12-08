@@ -7,7 +7,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const Version = "v1.1.8"
+const Version = "v1.2.0"
 
 // loginCmd 显式执行登录子命令
 var loginCmd = &cobra.Command{
